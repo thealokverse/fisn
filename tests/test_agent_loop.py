@@ -8,10 +8,12 @@ from typing import Any
 import pytest
 
 from blazecode.agent.loop import AgentLoop, NullObserver
+from blazecode.agent.todos import TodoStatus
 from blazecode.config.settings import Provider, Settings
 from blazecode.llm.client import Done, Event, TextDelta, ToolCallStart
 from blazecode.mascot import Mascot, State
 from blazecode.permissions.approval import ApprovalManager
+from blazecode.session.message import Message
 from blazecode.session.store import SessionStore
 
 
@@ -149,17 +151,20 @@ async def test_cancelled_stream_finishes_without_raising(tmp_path: Path) -> None
 
     store = SessionStore(directory=tmp_path / "sessions")
     observer = RecordingObserver()
+    mascot = Mascot()
     loop = AgentLoop(
         _settings("off"),
         tmp_path,
         store,
         ApprovalManager("off"),
         observer,
+        mascot,
         streamer=streamer,
     )
     result = await loop.run("go")
     assert result == "partial"
     assert "interrupted" in observer.errors
+    assert mascot.state is State.CANCELLED
     assert store.load()[-1].role == "assistant"
     assert store.load()[-1].content == "partial"
 
@@ -362,6 +367,44 @@ async def test_repeated_identical_tool_calls_stop(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_waiting_state_during_approval(tmp_path: Path) -> None:
+    seen: list[State] = []
+
+    async def approve(name: str, arguments: dict[str, Any]) -> bool:
+        del name, arguments
+        seen.append(mascot.state)
+        return True
+
+    calls = 0
+
+    async def streamer(*args: Any) -> AsyncIterator[Event]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            yield ToolCallStart("1", "read", {"path": "x.txt"})
+            yield Done("tool_calls")
+        else:
+            yield TextDelta("ok")
+            yield Done("stop")
+
+    (tmp_path / "x.txt").write_text("hi", encoding="utf-8")
+    mascot = Mascot()
+    observer = RecordingObserver()
+    loop = AgentLoop(
+        _settings("on"),
+        tmp_path,
+        SessionStore(directory=tmp_path / "sessions"),
+        ApprovalManager("on", approve),
+        observer,
+        mascot,
+        streamer=streamer,
+    )
+    assert await loop.run("read it") == "ok"
+    assert State.WAITING in seen
+    assert "read" in observer.tools
+
+
+@pytest.mark.asyncio
 async def test_provider_failure_is_reported(tmp_path: Path) -> None:
     async def streamer(*args: Any) -> AsyncIterator[Event]:
         raise RuntimeError("boom")
@@ -379,6 +422,37 @@ async def test_provider_failure_is_reported(tmp_path: Path) -> None:
     )
     await loop.run("hi")
     assert any("provider failure" in err for err in observer.errors)
+
+
+def test_agent_restores_todos_from_saved_session(tmp_path: Path) -> None:
+    store = SessionStore(directory=tmp_path / "sessions")
+    store.append(Message("user", "multi step"))
+    store.append(
+        Message(
+            "tool",
+            "1. [in_progress] inspect\n2. [pending] edit",
+            name="todo",
+        )
+    )
+    loop = AgentLoop(
+        _settings("off"),
+        tmp_path,
+        store,
+        ApprovalManager("off"),
+    )
+    assert [item.content for item in loop.todos.items] == ["inspect", "edit"]
+    assert loop.todos.items[0].status is TodoStatus.IN_PROGRESS
+    loop.replace_messages(
+        [
+            Message(
+                "tool",
+                "1. [completed] inspect\n2. [in_progress] edit",
+                name="todo",
+            )
+        ]
+    )
+    assert loop.todos.items[0].status is TodoStatus.COMPLETED
+    assert loop.todos.items[1].status is TodoStatus.IN_PROGRESS
 
 
 @pytest.mark.asyncio

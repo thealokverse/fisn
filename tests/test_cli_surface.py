@@ -44,8 +44,15 @@ def test_headless_surface_only_exposes_prompt_and_version() -> None:
     assert version.exit_code == 0
     assert version.stdout.strip() == f"blazecode {__version__}"
 
+    help_result = runner.invoke(cli.app, ["--help"])
+    assert help_result.exit_code == 0
+    assert "blazecode" in help_result.stdout.lower()
+    assert "-p TEXT" in help_result.stdout or "-p" in help_result.stdout
+    short = runner.invoke(cli.app, ["-h"])
+    assert short.exit_code == 0
+    assert "blazecode" in short.stdout.lower()
+
     for arguments in (
-        ["--help"],
         ["--model", "x"],
         ["--provider", "x"],
         ["--print", "x"],

@@ -79,6 +79,8 @@ def classify_error(message: str) -> FailureKind:
         return FailureKind.NETWORK_ERROR
     if any(token in text for token in _EMPTY):
         return FailureKind.INVALID_MODEL_RESPONSE
+    if "iteration limit" in text or "repeated identical" in text:
+        return FailureKind.INTERNAL_ERROR
     if text.startswith("provider failure") or text.startswith("provider "):
         return FailureKind.PROVIDER_ERROR
     return FailureKind.PROVIDER_ERROR
@@ -90,3 +92,25 @@ def should_retry(kind: FailureKind, attempt: int, limit: int = 3) -> bool:
 
 def backoff_seconds(attempt: int) -> float:
     return min(8.0, 0.5 * (2 ** max(0, attempt)))
+
+
+_HINTS: dict[FailureKind, str] = {
+    FailureKind.AUTH_ERROR: "Check the API key, or run /provider to update it.",
+    FailureKind.RATE_LIMIT: "Wait a moment and retry, or switch model with /models.",
+    FailureKind.NETWORK_ERROR: "Check the connection and provider URL, then retry.",
+    FailureKind.CONTEXT_OVERFLOW: "Try /compact, or start a fresh session with /clear.",
+    FailureKind.INVALID_MODEL_RESPONSE: "Retry the prompt. If it keeps happening, switch model with /models.",
+    FailureKind.PROVIDER_ERROR: "Run /status to confirm provider and model, then retry.",
+    FailureKind.TOOL_TIMEOUT: "Raise the bash timeout, or split the command.",
+    FailureKind.TOOL_ERROR: "Inspect the tool error and retry with a smaller change.",
+    FailureKind.INTERNAL_ERROR: "Retry. If it persists, start a fresh session with /clear.",
+}
+
+
+def format_user_error(message: str) -> str:
+    text = (message or "").strip() or "something went wrong"
+    kind = classify_error(text)
+    hint = _HINTS.get(kind, "")
+    if not hint:
+        return text
+    return f"{text}\n  {hint}"

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 
 class TodoStatus(str, Enum):
@@ -15,6 +18,7 @@ _MARK = {
     TodoStatus.IN_PROGRESS: "◐",
     TodoStatus.COMPLETED: "✓",
 }
+_ITEM_RE = re.compile(r"^(\d+)\. \[([^\]]+)\] (.+)$")
 
 
 @dataclass(slots=True)
@@ -34,16 +38,55 @@ class TodoList:
         self._counter = 0
 
     def replace(self, entries: list[tuple[str, str]]) -> list[TodoItem]:
-        # entries: (content, status_name)
-        self.items.clear()
-        self._counter = 0
+        items: list[TodoItem] = []
+        counter = 0
         for content, status_name in entries:
-            self._counter += 1
-            status = _parse_status(status_name)
-            self.items.append(
-                TodoItem(id=str(self._counter), content=content.strip(), status=status)
-            )
+            text = content.strip()
+            if not text:
+                continue
+            counter += 1
+            items.append(TodoItem(id=str(counter), content=text, status=_parse_status(status_name)))
+        if not items:
+            raise ValueError("replace requires a non-empty items list")
+        if sum(1 for item in items if item.status is TodoStatus.IN_PROGRESS) > 1:
+            raise ValueError("at most one todo may be in_progress")
+        self.items = items
+        self._counter = counter
         return list(self.items)
+
+    def restore(self, messages: Sequence[Any]) -> None:
+        self.clear()
+        last = ""
+        for message in messages:
+            if getattr(message, "role", None) != "tool":
+                continue
+            if (getattr(message, "name", None) or "") != "todo":
+                continue
+            content = getattr(message, "content", None) or ""
+            if not str(content).strip() or str(content).lstrip().startswith("Error:"):
+                continue
+            last = str(content)
+        if not last:
+            return
+        block: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for line in last.splitlines():
+            match = _ITEM_RE.match(line.strip())
+            if not match:
+                continue
+            item_id, status, content = match.group(1), match.group(2), match.group(3)
+            if item_id in seen:
+                block = [(content, status)]
+                seen = {item_id}
+            else:
+                block.append((content, status))
+                seen.add(item_id)
+        if not block:
+            return
+        try:
+            self.replace(block)
+        except ValueError:
+            self.clear()
 
     def update(self, item_id: str, *, content: str | None = None, status: str | None = None) -> TodoItem:
         item = self._get(item_id)

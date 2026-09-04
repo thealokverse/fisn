@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -80,3 +82,47 @@ def resolve_path(cwd: Path, value: str, *, must_exist: bool = True) -> Path:
 
 def error_result(exc: Exception) -> ToolResult:
     return ToolResult(content=f"Error: {exc}", is_error=True)
+
+
+def atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = None
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        pass
+    descriptor, tmp_name = tempfile.mkstemp(
+        prefix=".blaze-", suffix=".tmp", dir=str(path.parent)
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+        if mode is not None:
+            try:
+                path.chmod(mode)
+            except OSError:
+                pass
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def diff_stats(diff: str | None) -> tuple[int, int]:
+    added = removed = 0
+    if not diff:
+        return 0, 0
+    for line in diff.splitlines():
+        if line.startswith("+++") or line.startswith("---"):
+            continue
+        if line.startswith("+"):
+            added += 1
+        elif line.startswith("-"):
+            removed += 1
+    return added, removed

@@ -134,7 +134,7 @@ async def test_repl_approver_uses_prompt_toolkit_session_and_denies_interrupt() 
     session = Session("yes")
     approver = repl._interactive_approver(session, renderer)  # type: ignore[arg-type]
     assert await approver("bash", {"command": "echo hi"})
-    assert session.prompts == ["Run echo hi? [y/N] "]
+    assert session.prompts == ["allow? [y]es [n]o [a]lways "]
     assert (renderer.paused, renderer.resumed) == (1, 1)
 
     cancelled = repl._interactive_approver(  # type: ignore[arg-type]
@@ -147,6 +147,49 @@ async def test_repl_approver_uses_prompt_toolkit_session_and_denies_interrupt() 
     )
     with pytest.raises(KeyboardInterrupt):
         await interrupted("bash", {"command": "echo hi"})
+
+
+@pytest.mark.asyncio
+async def test_approval_always_skips_later_prompts() -> None:
+    asked: list[str] = []
+
+    async def approve(name: str, arguments: dict[str, Any]) -> bool:
+        asked.append(name)
+        return True
+
+    manager = ApprovalManager("on", approve)
+    allowed, _ = await manager.approve_async(TOOLS["read"], {})
+    assert allowed
+    manager.allow_always()
+    allowed, _ = await manager.approve_async(TOOLS["bash"], {"command": "true"})
+    assert allowed
+    assert asked == ["read"]
+
+
+@pytest.mark.asyncio
+async def test_repl_approver_always_calls_on_always() -> None:
+    class Session:
+        async def prompt_async(self, prompt: str) -> str:
+            del prompt
+            return "always"
+
+    class FakeRenderer:
+        def pause_activity(self) -> None:
+            return None
+
+        def resume_activity(self) -> None:
+            return None
+
+        def tool_target(self, name: str, arguments: dict[str, Any]) -> str:
+            del name
+            return str(arguments.get("command", ""))
+
+    flagged = []
+    approver = repl._interactive_approver(  # type: ignore[arg-type]
+        Session(), FakeRenderer(), on_always=lambda: flagged.append(True)
+    )
+    assert await approver("bash", {"command": "echo hi"})
+    assert flagged == [True]
 
 
 def test_approval_target_escapes_terminal_controls() -> None:

@@ -62,6 +62,15 @@ def test_session_load_hardens_corrupt_lines(tmp_path: Path) -> None:
     assert messages[1].content == "42"
 
 
+def test_list_sessions_skips_corrupt_files(tmp_path: Path) -> None:
+    sessions = tmp_path / "sessions"
+    store = SessionStore(directory=sessions)
+    store.append(Message("user", "Keep me"))
+    (sessions / "broken.jsonl").write_text("not json\n", encoding="utf-8")
+    listed = store.list_sessions()
+    assert [item.title for item in listed] == ["Keep me"]
+
+
 def test_session_skips_malformed_line_among_valid(tmp_path: Path) -> None:
     sessions = tmp_path / "sessions"
     store = SessionStore(directory=sessions)

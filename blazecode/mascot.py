@@ -9,8 +9,10 @@ class State(str, Enum):
     SEARCHING = "searching"
     EDITING = "editing"
     DEBUGGING = "debugging"
+    WAITING = "waiting"
     SUCCESS = "success"
     ERROR = "error"
+    CANCELLED = "cancelled"
 
 
 FACES: dict[State, str] = {
@@ -19,8 +21,10 @@ FACES: dict[State, str] = {
     State.SEARCHING: "(⌕‿⌕)",
     State.EDITING: "(⌐■_■)",
     State.DEBUGGING: "(ಠ_ಠ)",
+    State.WAITING: "(•︵•)",
     State.SUCCESS: "(ᵔ◡ᵔ)",
     State.ERROR: "(╥﹏╥)",
+    State.CANCELLED: "(•ˋ_ˊ•)",
 }
 
 

@@ -38,10 +38,12 @@ mascot.py        status faces
 ## Commands
 
 ```bash
-python -m pip install -e ".[dev]"
-python -m pytest -q
-python -m blazecode
+uv sync --extra dev
+uv run pytest -q
+uv run blazecode
 ```
+
+pip still works: `python -m pip install -e ".[dev]"` then `python -m pytest -q` / `python -m blazecode`.
 
 Config and sessions live under `~/.blazecode` (or `$BLAZECODE_HOME`).
 User data must never be deleted by install or uninstall scripts.

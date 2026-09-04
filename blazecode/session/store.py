@@ -82,26 +82,40 @@ class SessionStore:
     def list_sessions(self) -> list[SessionInfo]:
         sessions: list[SessionInfo] = []
         for path in self.directory.glob("*.jsonl"):
-            try:
-                messages = SessionStore(path.stem, self.directory).load()
-            except (OSError, ValueError):
-                continue
-            first_user = next(
-                (
-                    message.content
-                    for message in messages
-                    if message.role == "user" and message.content
-                ),
-                "Untitled session",
-            )
-            title = " ".join(first_user.split())[:72]
-            modified = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
-            sessions.append(
-                SessionInfo(path.stem, path, modified, title, len(messages))
-            )
+            info = self._info_from_path(path)
+            if info is not None:
+                sessions.append(info)
         return sorted(
             sessions, key=lambda item: (item.modified_at, item.session_id), reverse=True
         )
+
+    def _info_from_path(self, path: Path) -> SessionInfo | None:
+        title = "Untitled session"
+        count = 0
+        try:
+            with path.open(encoding="utf-8") as handle:
+                for line in handle:
+                    if not line.strip():
+                        continue
+                    try:
+                        value = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(value, dict) or "role" not in value:
+                        continue
+                    count += 1
+                    if (
+                        title == "Untitled session"
+                        and value.get("role") == "user"
+                        and value.get("content")
+                    ):
+                        title = " ".join(str(value["content"]).split())[:72]
+        except OSError:
+            return None
+        if count == 0:
+            return None
+        modified = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+        return SessionInfo(path.stem, path, modified, title, count)
 
     def export_markdown(
         self, messages: list[Message], destination: Path | None = None

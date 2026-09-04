@@ -12,17 +12,28 @@ from rich.panel import Panel
 from rich.text import Text
 
 from blazecode import __version__
+from blazecode.agent.errors import format_user_error
 from blazecode.mascot import FACES, Mascot, State, blaze
 from blazecode.permissions.trust import display_path
-from blazecode.tools.base import ToolResult
+from blazecode.tools.base import ToolResult, diff_stats
 from blazecode.ui.markdown import render_diff, render_markdown, render_partial, split_stable
-from blazecode.ui.theme import ACCENT, ERROR, MUTED, SUCCESS
+from blazecode.ui.theme import (
+    ACCENT,
+    ERROR,
+    LABEL_WIDTH,
+    MUTED,
+    NOTICE_PREFIX,
+    SUCCESS,
+    TOOL_PREFIX,
+    WARN,
+)
 
 _STATUS: dict[State, str] = {
     State.THINKING: "thinking",
     State.SEARCHING: "searching",
     State.EDITING: "writing",
     State.DEBUGGING: "working",
+    State.WAITING: "waiting",
 }
 
 _TOOL_GERUND = {
@@ -61,8 +72,6 @@ class Renderer:
         self._buffer = ""
         self._committed = 0
         self._pending = ""
-        self._tool_output_open = False
-        self._tool_line_start = True
 
     def on_response_start(self) -> None:
         self._reset_stream()
@@ -91,8 +100,6 @@ class Renderer:
     def on_tool_call(self, name: str, arguments: dict[str, Any]) -> None:
         self._flush_stream()
         self._tool_target = _tool_target(name, arguments)
-        self._tool_output_open = False
-        self._tool_line_start = True
         verb = _TOOL_GERUND.get(name, name)
         target = self._tool_target
         self._activity = f"{verb} {target}".rstrip() if target else verb
@@ -100,70 +107,50 @@ class Renderer:
         self._refresh_live()
 
     def on_tool_output(self, name: str, chunk: str) -> None:
-        if not chunk or not self.interactive:
-            return
-        self._stop_live()
-        self._activity = None
-        if not self._tool_output_open:
-            self._finish_line()
-            label = _tool_summary(name)
-            target = self._tool_target
-            suffix = f" {target}" if target else ""
-            self.console.print(f"  ↳ {label}{suffix}", style=MUTED)
-            self._tool_output_open = True
-            self._tool_line_start = True
-        # indent each physical line once; keep mid-line chunks intact
-        for line in chunk.splitlines(keepends=True):
-            if self._tool_line_start:
-                self.console.print("    ", style=MUTED, end="")
-                self._tool_line_start = False
-            if line.endswith("\n"):
-                self.console.print(line[:-1], style=MUTED)
-                self._tool_line_start = True
-                self._line_open = False
-            else:
-                self.console.print(line, style=MUTED, end="")
-                self._line_open = True
-        self._flush()
+        # keep the pulse line; full output stays in the tool result for the agent
+        del name, chunk
 
     def on_tool_result(self, name: str, result: ToolResult) -> None:
         self._flush_stream()
         self._stop_live()
         self._activity = None
         if not self.interactive:
-            self._tool_output_open = False
-            self._tool_line_start = True
             return
         self._finish_line()
-        if not self._tool_output_open:
-            summary = _tool_summary(name)
-            target = self._tool_target
-            suffix = f" {target}" if target else ""
-            if result.is_error:
-                self.console.print(f"  ↳ {summary}{suffix} failed", style=ERROR)
-            else:
-                self.console.print(f"  ↳ {summary}{suffix}", style=MUTED)
-        elif result.is_error:
-            self.console.print("    failed", style=ERROR)
+        summary = _tool_summary(name)
+        target = self._tool_target
+        suffix = f" {target}" if target else ""
+        extra = _result_extra(result)
+        if result.is_error:
+            self.console.print(f"{TOOL_PREFIX}{summary}{suffix} failed", style=ERROR)
+            detail = _error_tail(result.content)
+            if detail:
+                self.console.print(f"    {detail}", style=ERROR)
+        else:
+            line = f"{TOOL_PREFIX}{summary}{suffix}"
+            if extra:
+                line = f"{line}  {extra}"
+            self.console.print(line, style=MUTED)
+            epilogue = _bash_epilogue(name, result)
+            if epilogue:
+                self.console.print(f"    {epilogue}", style=MUTED)
         self._tool_target = ""
-        self._tool_output_open = False
-        self._tool_line_start = True
-        if result.diff and not result.is_error:
-            self.console.print(render_diff(result.diff.rstrip("\n")))
-            self.console.print()
 
     def on_error(self, message: str) -> None:
         self._flush_stream()
         self._stop_live()
         self._activity = None
         self._finish_line()
-        self.console.print(message, style=ERROR)
+        if message == "interrupted":
+            self.console.print("Interrupted.", style=WARN)
+            return
+        self.console.print(format_user_error(message), style=ERROR)
 
     def on_notice(self, message: str) -> None:
         self._flush_stream()
         self._stop_live()
         self._finish_line()
-        self.console.print(f"  · {message}", style=MUTED)
+        self.console.print(f"{NOTICE_PREFIX}{message}", style=MUTED)
 
     def on_complete(self) -> None:
         self._flush_stream()
@@ -177,6 +164,8 @@ class Renderer:
             self.console.print(f"blaze {self.mascot.face}", style=SUCCESS)
         elif self.mascot.state == State.ERROR:
             self.console.print(f"blaze {self.mascot.face}", style=ERROR)
+        elif self.mascot.state == State.CANCELLED:
+            self.console.print(f"blaze {self.mascot.face}", style=WARN)
         else:
             return
         self.console.print()
@@ -353,7 +342,7 @@ def render_status(
         rows.insert(5, ("git", git_line))
     for label, value in rows:
         line = Text()
-        line.append(f"  {label:<10}", style=MUTED)
+        line.append(f"  {label:<{LABEL_WIDTH}}", style=MUTED)
         style = ERROR if label == "workspace" and value == "untrusted" else ACCENT
         line.append(value, style=style)
         console.print(line)
@@ -361,6 +350,119 @@ def render_status(
         console.print()
         console.print(todos, style=MUTED)
 
+
+
+def render_approval(
+    console: Console,
+    name: str,
+    arguments: dict[str, Any],
+    cwd: Path | None = None,
+) -> None:
+    console.print()
+    if name == "bash":
+        command = arguments.get("command", "")
+        console.print("  run", style=MUTED)
+        console.print(f"  $ {_safe_terminal_text(str(command), 200)}", style=ACCENT)
+    elif name in {"write", "edit"}:
+        path = str(arguments.get("path", ""))
+        console.print(f"  {name}  {path}", style=MUTED)
+        preview = _approval_diff(name, arguments, cwd)
+        if preview:
+            console.print(render_diff(preview))
+    else:
+        target = _tool_target(name, arguments)
+        console.print(f"  {name}{('  ' + target) if target else ''}", style=MUTED)
+    console.print()
+
+
+def _approval_diff(
+    name: str, arguments: dict[str, Any], cwd: Path | None
+) -> str:
+    from difflib import unified_diff
+
+    path = str(arguments.get("path", "file"))
+    if name == "edit":
+        old = arguments.get("old_string")
+        new = arguments.get("new_string")
+        if not isinstance(old, str) or not isinstance(new, str):
+            return ""
+        diff = "".join(
+            unified_diff(
+                old.splitlines(keepends=True),
+                new.splitlines(keepends=True),
+                fromfile=f"a/{path}",
+                tofile=f"b/{path}",
+            )
+        )
+        return _clip_diff(diff)
+    if name == "write":
+        content = arguments.get("content")
+        if not isinstance(content, str):
+            return ""
+        old = ""
+        if cwd is not None:
+            try:
+                candidate = (cwd / path).resolve()
+                if candidate.is_file() and candidate.is_relative_to(cwd.resolve()):
+                    old = candidate.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError, ValueError):
+                old = ""
+        if len(old) + len(content) > 20_000:
+            new_lines = content.count("\n") + (0 if content.endswith("\n") or not content else 1)
+            old_lines = old.count("\n") + (0 if old.endswith("\n") or not old else 1)
+            return f"large file · {old_lines} → {new_lines} lines"
+        diff = "".join(
+            unified_diff(
+                old.splitlines(keepends=True),
+                content.splitlines(keepends=True),
+                fromfile=f"a/{path}",
+                tofile=f"b/{path}",
+            )
+        )
+        return _clip_diff(diff)
+    return ""
+
+
+def _clip_diff(diff: str, limit: int = 40) -> str:
+    lines = diff.splitlines()
+    if len(lines) <= limit:
+        return diff
+    stats = diff_stats(diff)
+    head = "\n".join(lines[:limit])
+    return f"{head}\n… ({stats[0]} added, {stats[1]} removed)"
+
+
+def _result_extra(result: ToolResult) -> str:
+    added, removed = diff_stats(result.diff)
+    if added or removed:
+        return f"+{added} −{removed}"
+    return ""
+
+
+def _error_tail(content: str) -> str:
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    if len(lines) <= 1:
+        return ""
+    last = lines[-1]
+    if last.lower().startswith("error:"):
+        return ""
+    return _safe_terminal_text(last, 160)
+
+
+def _bash_epilogue(name: str, result: ToolResult) -> str:
+    if name != "bash" or result.is_error:
+        return ""
+    lines = [line.strip() for line in result.content.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    last = lines[-1].strip("= ")
+    lowered = last.lower()
+    if lowered == "ok" or any(token in lowered for token in (" passed", " failed", "passed in", "failed in")):
+        duration = result.metadata.get("duration")
+        if isinstance(duration, (int, float)) and " in " not in lowered:
+            last = f"{last}  ({duration:.1f}s)"
+        return _safe_terminal_text(last, 160)
+    return ""
 
 
 def _pulse(label: str) -> str:

@@ -16,6 +16,8 @@ def test_base_prompt_is_professional_and_compact() -> None:
     assert "verify" in BASE_PROMPT.lower()
     assert "current task" in BASE_PROMPT.lower()
     assert "skill" in BASE_PROMPT.lower()
+    assert "todo" in BASE_PROMPT.lower()
+    assert "todo.replace" in BASE_PROMPT
     assert len(BASE_PROMPT) < 2000
 
 

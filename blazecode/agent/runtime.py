@@ -160,23 +160,34 @@ async def run_tool(
     resolved = resolve_tool_name(call.name)
     tool = TOOLS.get(resolved) if resolved else None
     label = tool.name if tool is not None else (resolved or call.name)
-    if tool is not None and not call.arguments.get("_parse_error"):
+    parse_error = bool(call.arguments.get("_parse_error"))
+
+    def on_approved() -> None:
+        if tool is None:
+            return
         set_state(tool_state(tool))
         observer.on_tool_call(tool.name, call.arguments)
+
+    if tool is not None and not parse_error and approval.requires_prompt():
+        set_state(State.WAITING)
 
     def on_output(chunk: str) -> None:
         observer.on_tool_output(label, chunk)
 
     result = await execute_tool(
-        call, cwd, approval, on_output=on_output, todo_store=todos, trusted=trusted
+        call,
+        cwd,
+        approval,
+        on_output=on_output,
+        todo_store=todos,
+        trusted=trusted,
+        on_approved=None if tool is None or parse_error else on_approved,
     )
     if result.is_error:
         set_state(State.DEBUGGING)
     observer.on_tool_result(label, result)
     if label == "todo" and not result.is_error:
-        on_todos = getattr(observer, "on_todos", None)
-        if callable(on_todos):
-            on_todos(todos)
+        observer.on_todos(todos)
     return Message(role="tool", content=result.content, tool_call_id=call.call_id, name=label)
 
 

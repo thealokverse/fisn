@@ -34,8 +34,8 @@ from blazecode.ui.interact import (
     menu_session,
 )
 from blazecode.ui.markdown import render_markdown
-from blazecode.ui.render import Renderer, render_header, render_status
-from blazecode.ui.theme import ACCENT, ERROR, MUTED, WARN
+from blazecode.ui.render import Renderer, render_approval, render_header, render_status
+from blazecode.ui.theme import ACCENT, ERROR, MUTED
 
 _PROMPT_STYLE = Style.from_dict(
     {
@@ -66,9 +66,13 @@ async def run_repl(
     )
     dialog = menu_session()
     trusted = await _ensure_trust(working, console, dialog)
-    approval = ApprovalManager(
-        settings.approval_mode,
-        _interactive_approver(dialog, renderer),
+    approval = ApprovalManager(settings.approval_mode)
+    approval.callback = _interactive_approver(
+        dialog,
+        renderer,
+        console=console,
+        cwd=working,
+        on_always=approval.allow_always,
     )
     agent = AgentLoop(settings, working, store, approval, renderer, trusted=trusted)
     render_header(
@@ -86,6 +90,8 @@ async def run_repl(
         )
         console.print()
         _render_resumed_history(console, agent.messages)
+        if agent.todos.items:
+            renderer.on_todos(agent.todos)
     else:
         console.print("  Type a task, or / for commands.", style=MUTED)
         console.print()
@@ -133,11 +139,9 @@ async def run_repl(
                     await task
                 except (asyncio.CancelledError, KeyboardInterrupt):
                     pass
-            console.print("Interrupted.", style=WARN)
             blaze.set_state(State.IDLE)
         except asyncio.CancelledError:
             agent.request_cancel()
-            console.print("Interrupted.", style=WARN)
             blaze.set_state(State.IDLE)
         except Exception as exc:
             console.print(f"Agent error: {exc}", style=ERROR)
@@ -312,18 +316,29 @@ async def _resume_session(
 
 
 def _interactive_approver(
-    session: PromptSession[str], renderer: Renderer
+    session: PromptSession[str],
+    renderer: Renderer,
+    *,
+    console: Console | None = None,
+    cwd: Path | None = None,
+    on_always: Any | None = None,
 ) -> ApprovalCallback:
     async def approve(name: str, arguments: dict[str, Any]) -> bool:
-        target = renderer.tool_target(name, arguments)
         renderer.pause_activity()
         try:
-            answer = await session.prompt_async(f"Run {target}? [y/N] ")
+            if console is not None:
+                render_approval(console, name, arguments, cwd)
+            answer = await session.prompt_async("allow? [y]es [n]o [a]lways ")
         except (EOFError, MenuCancelled):
             return False
         finally:
             renderer.resume_activity()
-        return answer.strip().lower() in {"y", "yes"}
+        token = answer.strip().lower()
+        if token in {"a", "always"}:
+            if callable(on_always):
+                on_always()
+            return True
+        return token in {"y", "yes"}
 
     return approve
 

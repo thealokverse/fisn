@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import time
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,7 @@ class BashTool(Tool):
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,
             )
+            started = time.monotonic()
             try:
                 stdout, stderr = await asyncio.wait_for(
                     _drain(process, on_output), timeout
@@ -61,17 +63,31 @@ class BashTool(Tool):
             except TimeoutError:
                 await _kill_process(process)
                 return ToolResult(
-                    f"Error: command timed out after {timeout}s", is_error=True
+                    f"Error: command timed out after {timeout}s",
+                    is_error=True,
+                    metadata={
+                        "command": command,
+                        "exit_code": None,
+                        "duration": time.monotonic() - started,
+                    },
                 )
+            duration = time.monotonic() - started
             out = stdout.decode("utf-8", errors="replace")
             err = stderr.decode("utf-8", errors="replace")
             combined = f"{out}{err}" if err else out
             text = bound_text(combined)
+            meta = {
+                "command": command,
+                "exit_code": process.returncode or 0,
+                "duration": duration,
+            }
             if process.returncode:
                 return ToolResult(
-                    f"Exit code {process.returncode}\n{text}".rstrip(), is_error=True
+                    f"Exit code {process.returncode}\n{text}".rstrip(),
+                    is_error=True,
+                    metadata=meta,
                 )
-            return ToolResult(text.rstrip() or "(no output)")
+            return ToolResult(text.rstrip() or "(no output)", metadata=meta)
         except asyncio.CancelledError:
             if process is not None and process.returncode is None:
                 await _kill_process(process)

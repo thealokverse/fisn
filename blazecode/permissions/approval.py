@@ -19,6 +19,13 @@ class ApprovalManager:
     # off: autonomous, run every tool without prompts
     mode: str = "on"
     callback: ApprovalCallback | None = None
+    session_always: bool = False
+
+    def allow_always(self) -> None:
+        self.session_always = True
+
+    def requires_prompt(self) -> bool:
+        return self._needs_prompt()
 
     def approve(self, tool: Tool, arguments: dict[str, Any]) -> tuple[bool, str]:
         if not self._needs_prompt():
@@ -36,6 +43,8 @@ class ApprovalManager:
         return _LEGACY_MODE.get(self.mode, self.mode)
 
     def _needs_prompt(self) -> bool:
+        if self.session_always:
+            return False
         # on = confirmation required for all tools
         return self._normalized_mode() == "on"
 

@@ -91,7 +91,7 @@ def test_interactive_renderer_streams_then_matches_final() -> None:
     assert "blaze" in output
 
 
-def test_tool_diff_is_rendered_after_summary() -> None:
+def test_tool_diff_is_summarized_not_dumped() -> None:
     stream = io.StringIO()
     renderer = Renderer(
         Console(file=stream, force_terminal=False, color_system=None, width=80),
@@ -108,11 +108,12 @@ def test_tool_diff_is_rendered_after_summary() -> None:
     )
     output = stream.getvalue()
     assert "Edited a.py" in output
-    assert "+new" in output
-    assert "-old" in output
+    assert "+1" in output
+    assert "-old" not in output
+    assert "+new" not in output
 
 
-def test_tool_output_chunks_stream_under_tool_line() -> None:
+def test_tool_output_chunks_stay_out_of_the_transcript() -> None:
     stream = io.StringIO()
     renderer = Renderer(
         Console(file=stream, force_terminal=False, color_system=None, width=80),
@@ -125,7 +126,5 @@ def test_tool_output_chunks_stream_under_tool_line() -> None:
     renderer.on_tool_result("bash", ToolResult("hello"))
     output = stream.getvalue()
     assert "Ran echo hi" in output
-    assert "hello" in output
-    # partial chunks must not re-indent mid-line
+    assert "hello" not in output
     assert "    he    llo" not in output
-    assert "    hello" in output

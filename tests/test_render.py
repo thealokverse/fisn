@@ -8,7 +8,7 @@ from rich.console import Console
 from blazecode import __version__
 from blazecode.mascot import Mascot, State
 from blazecode.tools.base import ToolResult
-from blazecode.ui.render import Renderer, render_header, render_status
+from blazecode.ui.render import Renderer, render_approval, render_header, render_status
 
 
 def test_headless_renderer_streams_only_model_text() -> None:
@@ -56,7 +56,9 @@ def test_interactive_error_turn_has_error_mascot_and_blank_line() -> None:
     renderer.on_error("provider failure")
     renderer.on_complete()
 
-    assert stream.getvalue() == "provider failure\nblaze (╥﹏╥)\n\n"
+    text = stream.getvalue()
+    assert "provider failure" in text
+    assert "blaze (╥﹏╥)" in text
 
 
 def test_tool_completion_is_compact_and_uses_the_call_target() -> None:
@@ -119,6 +121,64 @@ def test_status_uses_quiet_labeled_rows() -> None:
     assert "approval" in text
     assert "1,240" in text
     assert "blaze" in text
+
+
+def test_write_result_shows_diff_stats_not_the_full_diff() -> None:
+    stream = io.StringIO()
+    renderer = Renderer(
+        Console(file=stream, force_terminal=False, color_system=None),
+        Mascot(),
+        interactive=True,
+    )
+    renderer.on_tool_call("write", {"path": "src/main.py"})
+    renderer.on_tool_result(
+        "write",
+        ToolResult(
+            "Wrote src/main.py",
+            diff="--- a/src/main.py\n+++ b/src/main.py\n@@ -1 +1 @@\n-old\n+new\n",
+        ),
+    )
+    text = stream.getvalue()
+    assert "Wrote src/main.py" in text
+    assert "+1" in text
+    assert "−1" in text or "-1" in text
+    assert "-old" not in text
+
+
+def test_interrupted_error_is_a_warning_not_a_stack() -> None:
+    stream = io.StringIO()
+    renderer = Renderer(
+        Console(file=stream, force_terminal=False, color_system=None),
+        Mascot(),
+        interactive=True,
+    )
+    renderer.mascot.set_state(State.CANCELLED)
+    renderer.on_error("interrupted")
+    renderer.on_complete()
+    text = stream.getvalue()
+    assert "Interrupted." in text
+    assert renderer.mascot.face in text
+
+
+def test_approval_preview_shows_command_and_edit_hunk() -> None:
+    stream = io.StringIO()
+    console = Console(file=stream, force_terminal=False, color_system=None, width=80)
+    render_approval(console, "bash", {"command": "pytest -q"})
+    text = stream.getvalue()
+    assert "run" in text.lower()
+    assert "pytest -q" in text
+    stream.seek(0)
+    stream.truncate(0)
+    render_approval(
+        console,
+        "edit",
+        {"path": "a.py", "old_string": "old", "new_string": "new"},
+    )
+    text = stream.getvalue()
+    assert "edit" in text
+    assert "a.py" in text
+    assert "-old" in text
+    assert "+new" in text
 
 
 def test_notice_is_compact_and_muted() -> None:

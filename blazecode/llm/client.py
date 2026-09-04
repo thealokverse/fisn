@@ -31,13 +31,6 @@ class ToolCallStart:
     extra: dict[str, Any] = field(default_factory=dict)
     function_extra: dict[str, Any] = field(default_factory=dict)
 
-@dataclass(frozen=True, slots=True)
-class ToolResult:
-    call_id: str
-    name: str
-    content: str
-    is_error: bool = False
-
 
 @dataclass(frozen=True, slots=True)
 class Done:
@@ -50,7 +43,7 @@ class Error:
     message: str
 
 
-Event = TextDelta | ToolCallStart | ToolResult | Done | Error
+Event = TextDelta | ToolCallStart | Done | Error
 
 
 def _headers(

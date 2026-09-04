@@ -6,7 +6,7 @@ Blazecode should stay a small, fast terminal coding agent. The current architect
 
 ## Current direction
 
-v1.3.1 is a polish release: terminal feel, readability, and cleanup. The header box stays. The agent loop stays UI-neutral and small.
+v1.3.2 is a polish release: terminal feel, tool reliability, and cleanup. The header box stays. The agent loop stays UI-neutral and small.
 
 The next useful work is the same kind of work: make the existing path more reliable and easier to live in for long sessions.
 

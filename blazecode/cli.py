@@ -35,6 +35,20 @@ def _version(value: bool) -> None:
         raise typer.Exit()
 
 
+def _help(value: bool) -> None:
+    if value:
+        typer.echo(
+            "blazecode — lightweight terminal coding agent\n"
+            "\n"
+            "  blazecode              interactive REPL\n"
+            "  blazecode -p TEXT      run one prompt and exit\n"
+            "  blazecode --resume     resume the latest session\n"
+            "  blazecode --version    print version\n"
+            "  blazecode --help       this help\n"
+        )
+        raise typer.Exit()
+
+
 async def _run(
     settings: Settings | None,
     prompt: str | None,
@@ -78,8 +92,12 @@ def main(
         bool,
         typer.Option("--version", callback=_version, is_eager=True),
     ] = False,
+    help: Annotated[
+        bool,
+        typer.Option("--help", "-h", callback=_help, is_eager=True),
+    ] = False,
 ) -> None:
-    del version
+    del version, help
     is_tty = sys.stdout.isatty()
     console = Console(force_terminal=is_tty)
 

@@ -50,7 +50,10 @@ class Provider:
             variable = self.api_key[4:]
             value = os.environ.get(variable)
             if not value:
-                raise ValueError(f"environment variable {variable} is not set")
+                raise ValueError(
+                    f"API key environment variable {variable} is not set. "
+                    f"Export {variable}, or run /provider to update the key."
+                )
             return value
         return self.api_key
 
@@ -129,14 +132,21 @@ class Settings:
         if not self.providers:
             raise ValueError("at least one provider is required")
         if self.default_provider not in names:
-            raise ValueError(f"unknown default provider: {self.default_provider}")
+            raise ValueError(
+                f"provider {self.default_provider!r} is not configured. "
+                f"Run /provider to add it, or choose one of: {', '.join(names)}."
+            )
         provider = self.provider()
         if not provider.models:
-            raise ValueError(f"provider {provider.name!r} has no models configured")
+            raise ValueError(
+                f"provider {provider.name!r} has no models configured. "
+                "Run /provider to add models."
+            )
         if self.default_model not in provider.models:
             raise ValueError(
                 f"model {self.default_model!r} is not configured for "
-                f"provider {provider.name!r}"
+                f"provider {provider.name!r}. Run /models to pick one of: "
+                f"{', '.join(provider.models)}."
             )
         if self.context_window < 1:
             raise ValueError("context_window must be positive")
@@ -148,7 +158,10 @@ class Settings:
         for provider in self.providers:
             if provider.name == target:
                 return provider
-        raise ValueError(f"unknown provider: {target}")
+        raise ValueError(
+            f"provider {target!r} is not configured. "
+            "Run /provider to add it, or choose another with /models."
+        )
 
     def save(self, path: Path | None = None) -> Path:
         destination = path or config_path()

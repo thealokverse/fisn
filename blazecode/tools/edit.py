@@ -4,7 +4,15 @@ from difflib import unified_diff
 from pathlib import Path
 from typing import Any
 
-from blazecode.tools.base import OutputCallback, Tool, ToolResult, error_result, resolve_path
+from blazecode.tools.base import (
+    OutputCallback,
+    Tool,
+    ToolResult,
+    atomic_write_text,
+    diff_stats,
+    error_result,
+    resolve_path,
+)
 
 
 class EditTool(Tool):
@@ -66,7 +74,7 @@ class EditTool(Tool):
             new_content = old_content.replace(
                 old_string, new_string, -1 if replace_all else 1
             )
-            path.write_text(new_content, encoding="utf-8", newline="")
+            atomic_write_text(path, new_content)
             relative = path.relative_to(cwd.resolve())
             diff = "".join(
                 unified_diff(
@@ -76,6 +84,11 @@ class EditTool(Tool):
                     tofile=f"b/{relative}",
                 )
             )
-            return ToolResult(f"Edited {relative}", diff=diff)
+            added, removed = diff_stats(diff)
+            return ToolResult(
+                f"Edited {relative}",
+                diff=diff,
+                metadata={"path": str(relative), "added": added, "removed": removed},
+            )
         except (KeyError, OSError, UnicodeDecodeError, UnicodeEncodeError, ValueError) as exc:
             return error_result(exc)

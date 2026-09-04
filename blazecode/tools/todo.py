@@ -10,9 +10,10 @@ class TodoTool(Tool):
     name = "todo"
     mutating = False
     description = (
-        "Track multi-step work for the current session. "
-        "Use only when a task has several meaningful steps. "
-        "Actions: replace (set full list), update (change one item), list."
+        "Track multi-step work for this session. "
+        "Start multi-step tasks with action=replace (exactly one item in_progress). "
+        "Call action=update as you complete a step and start the next. "
+        "Use action=list to inspect. Skip for trivial one-step requests."
     )
     schema = {
         "type": "object",
@@ -86,10 +87,6 @@ class TodoTool(Tool):
                         raise ValueError("todo content must be non-empty")
                     status = str(item.get("status", "pending"))
                     entries.append((content, status))
-                # only one in_progress at a time
-                in_prog = sum(1 for _, status in entries if status.replace("-", "_") == "in_progress")
-                if in_prog > 1:
-                    raise ValueError("at most one todo may be in_progress")
                 items = self.store.replace(entries)
                 return ToolResult(_format_items(items))
             if action == "update":

@@ -10,7 +10,7 @@ from prompt_toolkit.document import Document
 
 from blazecode.agent import loop
 from blazecode.llm import client
-from blazecode.llm.client import Done, Error, Event, TextDelta, ToolCallStart, ToolResult
+from blazecode.llm.client import Done, Error, Event, TextDelta, ToolCallStart
 from blazecode.mascot import Mascot
 from blazecode.permissions.approval import ApprovalManager
 from blazecode.tools import TOOLS
@@ -85,7 +85,6 @@ def test_async_core_is_ui_neutral_and_event_union_is_complete() -> None:
     assert set(get_args(Event)) == {
         TextDelta,
         ToolCallStart,
-        ToolResult,
         Done,
         Error,
     }

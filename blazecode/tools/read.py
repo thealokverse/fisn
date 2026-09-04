@@ -46,20 +46,30 @@ class ReadTool(Tool):
             limit = int(arguments.get("limit", 1000))
             if offset < 1 or limit < 1 or limit > 5000:
                 raise ValueError("offset/limit are outside the allowed range")
-            data = path.read_bytes()
-            if b"\x00" in data:
+            with path.open("rb") as raw:
+                sample = raw.read(8192)
+            if b"\x00" in sample:
                 raise ValueError("binary files cannot be read")
-            lines = data.decode("utf-8").splitlines()
-            selected = lines[offset - 1 : offset - 1 + limit]
-            numbered = [
-                f"{number:>6}  {line}"
-                for number, line in enumerate(selected, start=offset)
-            ]
-            if offset > len(lines) and lines:
+            numbered: list[str] = []
+            seen = 0
+            with path.open("r", encoding="utf-8", newline="") as handle:
+                for number, line in enumerate(handle, start=1):
+                    seen = number
+                    if number < offset:
+                        continue
+                    if len(numbered) >= limit:
+                        break
+                    text = line.rstrip("\r\n")
+                    if len(text) > 32_000:
+                        text = text[:32_000] + "…"
+                    numbered.append(f"{number:>6}  {text}")
+            if offset > seen and seen:
                 return ToolResult(
-                    f"Error: offset {offset} exceeds file length {len(lines)}",
+                    f"Error: offset {offset} exceeds file length {seen}",
                     is_error=True,
                 )
             return ToolResult("\n".join(numbered) or "(empty file)")
-        except (KeyError, OSError, UnicodeDecodeError, ValueError) as exc:
+        except UnicodeDecodeError as exc:
+            return ToolResult(f"Error: file is not valid UTF-8: {exc}", is_error=True)
+        except (KeyError, OSError, ValueError) as exc:
             return error_result(exc)

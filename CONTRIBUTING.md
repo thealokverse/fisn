@@ -44,10 +44,12 @@ User data lives in `~/.blazecode` (or `$BLAZECODE_HOME`). Never delete it from i
 Python 3.11+ is required.
 
 ```bash
-python -m pip install -e ".[dev]"
-python -m pytest -q
-python -m blazecode
+uv sync --extra dev
+uv run pytest -q
+uv run blazecode
 ```
+
+pip still works: `python -m pip install -e ".[dev]"` then `python -m pytest -q` / `python -m blazecode`.
 
 There is no project linter or type-checker yet. Match the surrounding style:
 
@@ -62,7 +64,7 @@ There is no project linter or type-checker yet. Match the surrounding style:
 2. Keep the change small and aligned with existing patterns.
 3. Update callers in the same change. Do not leave shims or deprecated aliases.
 4. Add a test only when you introduce a new observable contract, or when a bug is not already covered.
-5. Run `python -m pytest -q` before you open a PR.
+5. Run `uv run pytest -q` (or `python -m pytest -q`) before you open a PR.
 
 Good first contributions: a focused bug fix, a missing test for an existing contract, or a small UX polish that does not replace the header box.
 
@@ -78,7 +80,7 @@ Good first contributions: a focused bug fix, a missing test for an existing cont
 ## Testing
 
 ```bash
-python -m pytest -q
+uv run pytest -q
 ```
 
 Tests defend behavior: streaming, tools, approvals, trust, skills, compaction, sessions, and the public CLI. Do not assert incidental formatting unless that formatting is the product.
@@ -90,7 +92,7 @@ If you change a locked string, update the test in the same commit and say why.
 - One concern per PR.
 - Commit messages in the imperative: `Polish /status layout`, not `Polished /status layout`.
 - Describe what changed, why, and how you verified it.
-- Include `python -m pytest -q` in the PR notes.
+- Include `uv run pytest -q` in the PR notes.
 
 ## Reporting bugs
 

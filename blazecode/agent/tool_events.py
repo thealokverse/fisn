@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,7 @@ async def execute_tool(
     on_output: OutputCallback | None = None,
     todo_store: Any | None = None,
     trusted: bool = True,
+    on_approved: Callable[[], None] | None = None,
 ) -> ToolResult:
     if call.arguments.get("_parse_error"):
         return ToolResult(
@@ -102,6 +104,8 @@ async def execute_tool(
     approved, reason = await approval.approve_async(tool, call.arguments)
     if not approved:
         return ToolResult(f"Error: {reason}", is_error=True)
+    if on_approved is not None:
+        on_approved()
     try:
         result = await tool.run(call.arguments, cwd, on_output=on_output)
     except asyncio.CancelledError:

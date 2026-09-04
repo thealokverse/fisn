@@ -54,6 +54,7 @@ class AgentLoop:
         self.max_iterations = max_iterations
         self.messages = store.load()
         self.todos = TodoList()
+        self.todos.restore(self.messages)
         self._cancel = False
         self._system_prompt: str | None = None
         self._tool_defs = [tool.definition() for tool in TOOLS.values()]
@@ -67,11 +68,9 @@ class AgentLoop:
 
     def replace_messages(self, messages: list[Message]) -> None:
         self.messages = messages
-        self.todos.clear()
+        self.todos.restore(messages)
         self._system_prompt = None
-        on_todos = getattr(self.observer, "on_todos", None)
-        if callable(on_todos):
-            on_todos(self.todos)
+        self.observer.on_todos(self.todos)
 
     def compact_now(self) -> str:
         try:
@@ -99,7 +98,7 @@ class AgentLoop:
         try:
             for _ in range(self.max_iterations):
                 if self._cancel:
-                    return self._finish(final_text, "interrupted", State.IDLE)
+                    return self._finish(final_text, "interrupted", State.CANCELLED)
                 self._state(State.THINKING)
                 self.observer.on_response_start()
                 text, calls, error, inn, out = await collect_stream(
@@ -128,7 +127,7 @@ class AgentLoop:
                     return self._finish(
                         final_text,
                         error,
-                        State.IDLE if error == "interrupted" else State.ERROR,
+                        State.CANCELLED if error == "interrupted" else State.ERROR,
                     )
                 provider_tries = 0
                 if not text and not calls:
@@ -151,19 +150,19 @@ class AgentLoop:
                 for index, call in enumerate(calls):
                     if self._cancel:
                         self._abort_tools(calls[index:])
-                        return self._finish(final_text, "interrupted", State.IDLE)
+                        return self._finish(final_text, "interrupted", State.CANCELLED)
                     try:
                         await self._run_tool(call)
                     except (asyncio.CancelledError, KeyboardInterrupt):
                         self._abort_tools(calls[index:])
-                        return self._finish(final_text, "interrupted", State.IDLE)
+                        return self._finish(final_text, "interrupted", State.CANCELLED)
             remaining = self.todos.render()
             detail = f"agent stopped after reaching the iteration limit ({self.max_iterations})"
             if remaining:
                 detail += f"\nremaining todos:\n{remaining}"
             return self._finish(final_text, detail, State.ERROR)
         except (asyncio.CancelledError, KeyboardInterrupt):
-            return self._finish(final_text, "interrupted", State.IDLE)
+            return self._finish(final_text, "interrupted", State.CANCELLED)
 
     async def _run_tool(self, call: ToolCallStart) -> None:
         self._append(
@@ -222,9 +221,7 @@ class AgentLoop:
 
 
     def _notice(self, message: str) -> None:
-        hook = getattr(self.observer, "on_notice", None)
-        if callable(hook):
-            hook(message)
+        self.observer.on_notice(message)
 
     def _append(self, message: Message) -> None:
         self.messages.append(message)

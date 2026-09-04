@@ -3,7 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from blazecode.tools.base import OutputCallback, Tool, ToolResult, error_result, resolve_path
+from blazecode.tools.base import (
+    OutputCallback,
+    Tool,
+    ToolResult,
+    atomic_write_text,
+    diff_stats,
+    error_result,
+    resolve_path,
+)
 
 _DIFF_CHAR_LIMIT = 200_000
 
@@ -44,8 +52,7 @@ class WriteTool(Tool):
                     old = path.read_text(encoding="utf-8")
                 except UnicodeDecodeError:
                     old = path.read_bytes().decode("utf-8", errors="replace")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8", newline="")
+            atomic_write_text(path, content)
             relative = path.relative_to(cwd.resolve())
             if len(old) + len(content) > _DIFF_CHAR_LIMIT:
                 diff = f"(diff omitted for large file: {relative})"
@@ -58,6 +65,11 @@ class WriteTool(Tool):
                         tofile=f"b/{relative}",
                     )
                 )
-            return ToolResult(f"Wrote {relative}", diff=diff)
+            added, removed = diff_stats(diff)
+            return ToolResult(
+                f"Wrote {relative}",
+                diff=diff,
+                metadata={"path": str(relative), "added": added, "removed": removed},
+            )
         except (KeyError, OSError, UnicodeDecodeError, UnicodeEncodeError, ValueError) as exc:
             return error_result(exc)

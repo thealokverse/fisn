@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -72,25 +75,84 @@ class GrepTool(Tool):
         *,
         on_output: OutputCallback | None = None,
     ) -> ToolResult:
+        del on_output
         try:
-            regex = re.compile(str(arguments["pattern"]))
-            target = resolve_path(cwd, str(arguments.get("path", ".")))
-            include = str(arguments.get("include", "*"))
-            maximum = int(arguments.get("max_results", 200))
-            if maximum < 1 or maximum > 1000:
-                raise ValueError("max_results must be between 1 and 1000")
-            root = cwd.resolve()
-            matches: list[str] = []
-            if target.is_file():
-                _search_file(target, root, regex, include, matches, maximum)
-            else:
-                _walk(str(target), root, regex, include, matches, maximum)
-            suffix = "\n(result limit reached)" if len(matches) >= maximum else ""
-            return ToolResult(
-                ("\n".join(matches) + suffix) if matches else "No matches found."
-            )
+            return await asyncio.to_thread(_grep, arguments, cwd)
         except (KeyError, OSError, re.error, ValueError) as exc:
             return error_result(exc)
+
+
+def _grep(arguments: dict[str, Any], cwd: Path) -> ToolResult:
+    pattern = str(arguments["pattern"])
+    regex = re.compile(pattern)
+    target = resolve_path(cwd, str(arguments.get("path", ".")))
+    include = str(arguments.get("include", "*"))
+    maximum = int(arguments.get("max_results", 200))
+    if maximum < 1 or maximum > 1000:
+        raise ValueError("max_results must be between 1 and 1000")
+    root = cwd.resolve()
+    matches = _ripgrep(pattern, target, root, include, maximum)
+    if matches is None:
+        matches = []
+        if target.is_file():
+            _search_file(target, root, regex, include, matches, maximum)
+        else:
+            _walk(str(target), root, regex, include, matches, maximum)
+    suffix = "\n(result limit reached)" if len(matches) >= maximum else ""
+    return ToolResult(
+        ("\n".join(matches) + suffix) if matches else "No matches found.",
+        metadata={"matches": len(matches)},
+    )
+
+
+def _ripgrep(
+    pattern: str,
+    target: Path,
+    root: Path,
+    include: str,
+    maximum: int,
+) -> list[str] | None:
+    rg = shutil.which("rg")
+    if not rg:
+        return None
+    relative = Path(".") if target == root else target.relative_to(root)
+    command = [
+        rg,
+        "--no-heading",
+        "--line-number",
+        "--color=never",
+        "--max-filesize",
+        "2M",
+        "--no-messages",
+        "--sort",
+        "path",
+    ]
+    if include and include != "*":
+        command.extend(["-g", include])
+    command.extend(["--", pattern, str(relative)])
+    try:
+        result = subprocess.run(
+            command,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError, TimeoutError):
+        return None
+    if result.returncode not in (0, 1):
+        return None
+    matches: list[str] = []
+    for line in result.stdout.splitlines():
+        if not line:
+            continue
+        if line.startswith("./"):
+            line = line[2:]
+        matches.append(line)
+        if len(matches) >= maximum:
+            break
+    return matches
 
 
 def _walk(
